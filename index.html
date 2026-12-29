@@ -952,7 +952,7 @@ const firebaseConfig = {
 {"rules":{
   "rooms":{"$r":{".read":"auth != null",".write":"auth != null"}},
   "users":{"$u":{".read":"auth.uid === $u",".write":"auth.uid === $u"}}
-}}
+}} */
 
 let db=null, auth=null, me=null, cloud=false, room=null, isHost=false, inLobby=false;
 let runId=0, myRun=null, act=[0,0], netW=null;
