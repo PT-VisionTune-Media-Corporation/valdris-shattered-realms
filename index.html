@@ -1507,6 +1507,187 @@ runFinisher=(cam,dt)=>{
   }
 };
 
+// === TAHAP 3: COMBAT SINEMATIK ===
+let vy=0, diving=false, counterT=0, aimT=0, aimYaw=0, lungeT=0, ultT=0, dashAt=0;
+const elc=()=>EL[prof.el][1];
+
+/* ---------- Retakan tanah (pool) & puing (instanced) ---------- */
+const crackCanvas=document.createElement('canvas'); crackCanvas.width=crackCanvas.height=256;
+{ const g=crackCanvas.getContext('2d'); g.strokeStyle='#fff';
+  for(let i=0;i<11;i++){ let x=128,y=128,a=i*.57; for(let j=0;j<5;j++){ g.lineWidth=7-j; g.beginPath(); g.moveTo(x,y); a+=Math.random()-.5; x+=Math.cos(a)*25; y+=Math.sin(a)*25; g.lineTo(x,y); g.stroke(); } } }
+const crackTex=new THREE.CanvasTexture(crackCanvas);
+let nextCrack=0, nextRock=0;
+const cracks=Array.from({length:8},()=>{
+  const m=M(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:crackTex,transparent:true,depthWrite:false,opacity:0}));
+  m.rotation.x=-Math.PI/2; m.visible=false; scene.add(m); return {m,t:0,col:0};
+});
+const rockMesh=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.26),new THREE.MeshStandardMaterial({color:0x6b6260}),90);
+rockMesh.frustumCulled=false; scene.add(rockMesh);
+const dummy=new THREE.Object3D(), rocks=Array.from({length:90},()=>({p:V(0,-9,0),v:V(),life:0}));
+function crater(pos,r){
+  const c=cracks[nextCrack++%8]; c.t=4; c.col=elc(); c.m.visible=true;
+  c.m.position.set(pos.x,.06+(nextCrack%8)*.004,pos.z); c.m.scale.set(r*2,r*2,1); c.m.rotation.z=rnd(3);
+  for(let i=0;i<r*3*GFX[gfx].fx;i++){
+    const k=rocks[nextRock++%90]; k.life=1.5+Math.random();
+    k.p.set(pos.x+rnd(r*.6),.3,pos.z+rnd(r*.6)); k.v.set(rnd(5),5+Math.random()*7,rnd(5));
+  }
+  ring(pos,r,c.col,.6); shakeA=Math.max(shakeA,Math.min(1.4,r*.14));
+}
+function updateDebris(dt){
+  rocks.forEach((k,i)=>{
+    if(k.life>0){ k.life-=dt; k.v.y-=20*dt; k.p.addScaledVector(k.v,dt); if(k.p.y<.2){ k.p.y=.2; k.v.set(0,0,0); } }
+    dummy.position.copy(k.p); if(k.life<=0) dummy.position.y=-9;
+    dummy.scale.setScalar(Math.max(.01,Math.min(1,k.life*2))); dummy.updateMatrix(); rockMesh.setMatrixAt(i,dummy.matrix);
+  });
+  rockMesh.instanceMatrix.needsUpdate=true;
+  cracks.forEach(c=>{ c.t-=dt; c.m.visible=c.t>0; c.m.material.color.setHex(c.col).multiplyScalar(Math.max(0,(c.t-2.5)/1.5)); c.m.material.opacity=Math.max(0,Math.min(1,c.t/1.5)); });
+}
+function pillar(p,color,h){
+  const m=M(new THREE.CylinderGeometry(.4,1.3,1,10,1,true),lit(color)), x=p.x, z=p.z;
+  fx(m,.9,(o,k)=>{ const s=.1+h*Math.sin(k*3.14); o.scale.set(1+k,s,1+k); o.position.set(x,s/2,z); o.material.opacity=1-k; });
+}
+
+/* ---------- Angka damage proporsional ---------- */
+let numCount=0;
+dmgText=(pos,text,color)=>{
+  const v=pos.clone().project(camera); if(v.z>1||numCount>20+gfx*10) return;
+  const val=Math.abs(parseInt(text))||10, d=document.createElement('div'); numCount++;
+  d.textContent=val>=60?text+'!':text;
+  d.style.cssText=`position:fixed;z-index:9;pointer-events:none;font:bold ${15+Math.min(26,val*.22)}px Georgia;color:${val>=60?'#ff8a1f':color};text-shadow:0 2px 3px #000;left:${(v.x+1)/2*innerWidth+rnd(20)}px;top:${(1-v.y)/2*innerHeight}px`;
+  document.body.appendChild(d);
+  d.animate([{transform:'translate(-50%,0) scale(1.8)',opacity:1},{transform:'translate(-50%,-14px) scale(1)',opacity:1},{transform:'translate(-50%,-60px)',opacity:0}],{duration:850,easing:'ease-out'})
+   .onfinish=()=>{ d.remove(); numCount--; };
+};
+
+/* ---------- Bidik otomatis, lompat, serangan udara, counter ---------- */
+function nearest(range){
+  let best=null;
+  enemies.forEach(e=>{ const p=e.mesh.position, d=Math.hypot(p.x-player.position.x,p.z-player.position.z)-(e.boss?3:0); if(d<range&&e.hp>0){ range=d; best=e; } });
+  return best;
+}
+const marker=M(new THREE.RingGeometry(.8,1,4),lit(0xff5030)); marker.rotation.x=-Math.PI/2; marker.visible=false; scene.add(marker);
+function jump(){
+  if(!playing||down||rev||player.position.y>0||ultT) return;
+  vy=11; noise(500,1800,.2,.4);
+}
+const jumpBtn=document.createElement('button');
+jumpBtn.className='act'; jumpBtn.textContent='Lompat'; jumpBtn.style.cssText='right:234px;bottom:16px;width:54px;height:54px';
+jumpBtn.onpointerdown=e=>{ e.preventDefault(); initAudio(); jump(); };
+$('acts').appendChild(jumpBtn);
+function counterStrike(t){
+  counterT=0; iframe=1; ghost();
+  if(t){
+    const p=t.mesh.position, P=player.position, dx=p.x-P.x, dz=p.z-P.z, d=Math.hypot(dx,dz)||1, gap=t.boss?3.5:1.7;
+    P.x=p.x+dx/d*gap; P.z=p.z+dz/d*gap; aimYaw=Math.atan2(-dx,-dz); aimT=.5; player.rotation.y=aimYaw;
+    hitAt(p,3.5,70); crater(p,3);
+  }
+  [-.8,.8,1.57].forEach((a,i)=>later(i*.08,()=>slashTrail(a,4.5,0,i%2?-1:1)));
+  flash('#bff4ff',.6); hitStop=.2; noise(2000,6000,.35,1.2); say('COUNTER!');
+}
+const use3=useSkill;
+useSkill=s=>{
+  if(!playing||down||rev||s.left>0||ultT) return;
+  const i=SKILLS.indexOf(s);
+  if(i!==1){
+    const t=nearest(14);
+    if(t){ const p=t.mesh.position; aimYaw=Math.atan2(p.x-player.position.x,p.z-player.position.z); aimT=.3; player.rotation.y=aimYaw; }
+    if(i===0){
+      initAudio();
+      if(counterT>0){ s.left=.5; return counterStrike(t); }
+      if(player.position.y>.5){ s.left=.7; diving=true; vy=-26; slashTrail(1.57,4,0,1); return; }
+      if(t&&nearest(8)===t&&!nearest(t.boss?1.2:2.5)) lungeT=.1;
+    }
+  }
+  use3(s);
+};
+const dmg3=damagePlayer;
+damagePlayer=n=>{
+  if(player.position.y>1.5&&n<=14) return;                 // lolos dari serangan darat
+  if(playing&&!down&&iframe>0&&performance.now()-dashAt<500&&counterT<=0){    // perfect dodge
+    counterT=1.5; hitStop=.15; flash('#7fe3ff',.35); tone('sine',900,1600,.3,.5); say('PERFECT DODGE! Tekan COUNTER');
+  }
+  dmg3(n);
+};
+
+/* ---------- Skill: dampak elemen & lingkungan ---------- */
+const extra={
+  2:()=>later(.34,()=>{ [-.9,.9].forEach(a=>slashTrail(a,5,0,1)); crater(player.position,3); hitAt(player.position,4,20); }),
+  3:()=>{ const o=player.position.clone(), dir=fwd(); [3,7,11].forEach((d,k)=>later(.15+k*.18,()=>{ const p=o.clone().addScaledVector(dir,d); crater(p,3); pillar(p,0xff6a2a,7); hitAt(p,2.8,20); })); },
+  4:()=>{ vy=10; later(.55,()=>{ crater(player.position,7); pillar(player.position,0xffee55,16); hitAt(player.position,7,25); }); },
+  5:()=>{ crater(player.position,4); enemies.forEach(e=>{ const dx=e.mesh.position.x-player.position.x, dz=e.mesh.position.z-player.position.z, d=Math.hypot(dx,dz)||1; if(d<8&&!e.boss){ e.kx=dx/d*18; e.kz=dz/d*18; } }); }
+};
+Object.keys(extra).forEach(i=>{ const cast=SKILLS[i].cast; SKILLS[i].cast=s=>{ cast(s); extra[i](); }; });
+function ultImpact(i){
+  const c=at(i===6?8:i===7?14:7,0);
+  if(i===6){                                               // pedang raksasa
+    const m=lit(0xffe9a0), g=new THREE.Group(), guard=M(box(3,.4,.4),m); guard.position.y=3.3; g.add(M(box(1,6.5,.25),m),guard);
+    fx(g,1.3,(o,k)=>{ o.position.set(c.x,Math.max(3,30-k*100),c.z); m.opacity=Math.min(1,(1-k)*3); });
+  }
+  later(i===6?.28:0,()=>{ crater(c,11); pillar(c,elc(),24); hitAt(c,10,120); hitStop=.2; flash('#ffffff',.8); noise(900,35,1.5,1.5); });
+}
+[6,7,8].forEach(i=>{
+  const cast=SKILLS[i].cast;
+  SKILLS[i].cast=s=>{
+    ultT=.001; iframe=1.8; tone('sawtooth',60,600,.9,.7);
+    for(let k=0;k<5;k++) later(k*.17,()=>{ ring(player.position,4-k*.6,elc(),.4); burst(player.position.clone().setY(1),elc(),25,5); });
+    later(.9,()=>{ if(!playing) return; cast(s); later(i===6?2.3:i===7?2.4:2.15,()=>{ if(playing) ultImpact(i); }); });
+  };
+});
+
+/* ---------- Update tiap frame ---------- */
+const ai3=updateEnemies;
+updateEnemies=dt=>{
+  const P=player.position;
+  if(down){ downPos.y=0; P.y=0; vy=0; diving=false; ultT=0; }
+  else if(P.y>0||vy>0){
+    vy-=28*dt; P.y+=vy*dt;
+    if(P.y<=0){ P.y=0; vy=0; if(diving){ diving=false; crater(P,5); hitAt(P,5,40); hitStop=.14; noise(600,50,.5,1.3); } }
+  }
+  if(lungeT>0){ lungeT-=dt; P.x+=Math.sin(aimYaw)*26*dt; P.z+=Math.cos(aimYaw)*26*dt; }
+  if(dashT>0) dashAt=performance.now();
+  ai3(dt);
+  counterT-=dt; aimT-=dt; SKILLS[0].label=counterT>0?'COUNTER':'Serang';
+  if(aimT>0) player.rotation.y=aimYaw;
+  const t=nearest(9); marker.visible=!!t;
+  if(t){ marker.position.set(t.mesh.position.x,.15,t.mesh.position.z); marker.scale.setScalar(t.boss?4:1.2); marker.rotation.z+=dt*3; }
+};
+function resetCombat(){ vy=0; diving=false; counterT=0; aimT=0; lungeT=0; ultT=0; player.position.y=0; marker.visible=false; cracks.forEach(c=>c.t=0); rocks.forEach(k=>k.life=0); }
+const reset3=resetHero; resetHero=()=>{ resetCombat(); reset3(); };
+const fin3=startFinisher; startFinisher=()=>{ resetCombat(); fin3(); };
+const defeat3=startDefeat; startDefeat=()=>{ resetCombat(); defeat3(); };
+const blast3=elementBlast; elementBlast=c=>{ blast3(c); crater(c,11); };
+
+/* ---------- Animasi halus & kamera dinamis ---------- */
+const smooth={yaw:0,l:0,r:0,a:0,x:0}, follow=V();
+let last3=performance.now();
+const t3Render=renderer.render;
+renderer.render=(sc,cam)=>{
+  const now=performance.now(), dt=paused?0:Math.min((now-last3)/1000,.05); last3=now;
+  updateDebris(dt);
+  const P=player.position, yaw=player.rotation.y, live=playing&&!down;
+  if(live){
+    const k=1-Math.pow(.0001,dt), turn=yaw-smooth.yaw;
+    smooth.yaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*k; player.rotation.y=smooth.yaw;
+    [[legL,'l'],[legR,'r'],[armL,'a']].forEach(([part,key])=>{ smooth[key]+=(part.rotation.x-smooth[key])*k; part.rotation.x=smooth[key]; });
+    if(P.y>0){ legL.rotation.x=-.7; legR.rotation.x=.35; armL.rotation.x=-1.1; }
+    armL.rotation.z=.06+Math.sin(now*.002)*.05;            // napas saat diam
+    smooth.x+=((dashT>0?.6:diving?.8:0)-smooth.x)*k; player.rotation.x=smooth.x;
+    follow.lerp(P,1-Math.pow(.0005,dt)); if(follow.distanceTo(P)>5) follow.copy(P);
+    cam.position.x+=follow.x-P.x; cam.position.z+=follow.z-P.z; cam.position.y+=P.y*.5;
+  }else{ smooth.yaw=yaw; follow.copy(P); }
+  const fov=live&&dashT>0?72:live&&ultT>.9?68:60;
+  cam.fov+=(fov-cam.fov)*Math.min(1,dt*8); cam.updateProjectionMatrix();
+  if(ultT>0&&playing){                                      // close-up Ultimate
+    ultT+=dt; const w=ultT<.9?1:Math.max(0,(1.3-ultT)/.4), a=yaw+1.2-ultT*1.8;
+    const close=V(P.x+Math.sin(a)*4.5,1+ultT*1.6,P.z+Math.cos(a)*4.5);
+    cam.position.lerp(close,w); cam.lookAt(P.x,1.6+w*.5,P.z);
+    armR.rotation.x=-3*w; armL.rotation.x=-2.4*w;
+    if(ultT>1.3) ultT=0;
+  }
+  t3Render(sc,cam);
+  if(live) player.rotation.y=yaw;
+};
+
 /* ---------- Kontrol sentuh ---------- */
 const joy=$('joy'), knob=$('knob');
 let joyId=null, jx=0, jy=0;
