@@ -942,7 +942,7 @@ renderer.render=(sc,cam)=>{
 const firebaseConfig = {
   apiKey: "AIzaSyA-4-AyZLYtcITSNPtm2YPNThr3pVdN0fE",
   authDomain: "valdris-shattered-realms.firebaseapp.com",
-  databaseURL: "https://valdris-shattered-realms-default-rtdb.asia-southeast1.firebasedatabase.app/",   // <-- GANTI dengan URL lengkap Realtime Database
+  databaseURL: "https://valdris-shattered-realms-default-rtdb.asia-southeast1.firebasedatabase.app/",
   projectId: "valdris-shattered-realms",
   storageBucket: "valdris-shattered-realms.firebasestorage.app",
   messagingSenderId: "588932709615",
@@ -1243,6 +1243,115 @@ renderer.render=(sc,cam)=>{
     a.swing=Math.max(0,a.swing-.07); a.arm.rotation.x=-.2-2.3*a.swing;
   });
   lobbyRender(sc,cam);
+};
+
+// === TAHAP 1: GRAFIS OTOMATIS, SIMPAN STAGE, LOGOUT, REVIVE ===
+/* ---------- Grafis otomatis ---------- */
+const GFX=[{n:'Low',pr:.75,sh:0,fx:.35},{n:'Medium',pr:1,sh:512,fx:.6},{n:'High',pr:1.5,sh:1024,fx:1},{n:'Ultra',pr:2,sh:2048,fx:1.3}];
+const autoStart=(navigator.deviceMemory||4)<=3?0:(navigator.hardwareConcurrency||4)<=4?1:2;
+let gfx=autoStart, gfxAuto=true, nf=0, fpsFrom=performance.now();
+function setGfx(i){
+  gfx=i; const q=GFX[i];
+  renderer.setPixelRatio(Math.min(devicePixelRatio,q.pr)); renderer.setSize(innerWidth,innerHeight);
+  sun.castShadow=q.sh>0;
+  if(q.sh){ sun.shadow.mapSize.set(q.sh,q.sh); if(sun.shadow.map&&sun.shadow.map.dispose){ sun.shadow.map.dispose(); sun.shadow.map=null; } }
+}
+setGfx(gfx);
+const baseBurst=burst;
+burst=(p,c,n,power)=>{ if(FX.length<60+gfx*40) baseBurst(p,c,Math.max(4,Math.round(n*GFX[gfx].fx)),power); };
+
+/* ---------- Lobby: lanjutkan stage, grafis, logout ---------- */
+function smallBtn(text,fn,parent,before){ const b=document.createElement('button'); b.className='sm'; b.textContent=text; b.onclick=fn; parent.insertBefore(b,before||null); return b; }
+const contBtn=smallBtn('',()=>{ leaveRoom(); startBattle(); stage=prof.stage||1; },$('solo').parentNode,$('solo'));
+$('solo').textContent='Mulai dari Stage 1';
+const gfxBtn=smallBtn('',()=>{
+  if(gfxAuto){ gfxAuto=false; setGfx(0); } else if(gfx<3) setGfx(gfx+1); else { gfxAuto=true; setGfx(autoStart); }
+  drawLobby();
+},$('upA').parentNode);
+smallBtn('Logout',async()=>{
+  leaveRoom(); saveProf();
+  if(cloud){
+    cloud=false; await auth.signOut();
+    prof={name:'Tamu'+(100+Math.random()*900|0),coins:0,xp:0,atk:0,hp:0,el:'petir',stage:1}; saveProf();
+  }
+  inLobby=false; lobbyUI.style.display='none'; loginUI.style.display='flex';
+},$('upA').parentNode);
+const baseDraw=drawLobby;
+drawLobby=()=>{
+  baseDraw(); contBtn.textContent='Lanjutkan Petualangan (Stage '+(prof.stage||1)+')';
+  gfxBtn.textContent='Grafis: '+(gfxAuto?'Auto ':'')+GFX[gfx].n;
+};
+const baseDie2=die;
+die=(e,i)=>{ if(e.boss){ prof.stage=stage+1; } baseDie2(e,i); };
+
+/* ---------- Revive (multiplayer) ---------- */
+let down=false, rev=null, near=null, rvSent=false;
+const downPos=new THREE.Vector3();
+const revBox=overlay('position:fixed;left:50%;bottom:24%;transform:translateX(-50%);z-index:18;display:none;text-align:center');
+revBox.innerHTML='<div id="rvText" style="font-weight:bold;text-shadow:0 1px 4px #000;margin-bottom:6px"></div><button class="btn" id="rvBtn">REVIVE</button><div class="bar" style="width:220px;height:12px;margin:8px auto 0"><i id="rvBar" style="background:#4fe6a0"></i></div>';
+$('rvBtn').onpointerdown=()=>{ if(near&&!rev) rev={id:near,t:0,x:player.position.x,z:player.position.z}; };
+const mates=()=>room?Object.entries(avatars).filter(([id,a])=>a.d):[];
+function stopRevive(msg){ rev=null; player.scale.setScalar(1); if(msg) toast(msg); }
+function revive(){
+  down=false; stats.hp=Math.round(stats.maxHp*.4); iframe=3; shield=3; player.rotation.x=0;
+  ring(player.position,4,0x4fe6a0,.8); burst(player.position.clone().setY(1),0x9dffc8,80,7); tone('sine',300,900,.8,.6);
+  say('Bangkit! Perlindungan 3 detik');
+}
+const baseDmg=damagePlayer;
+damagePlayer=n=>{
+  if(down) return;
+  if(rev&&iframe<=0) stopRevive('Revive dibatalkan: kamu terkena serangan');
+  const real=Math.ceil(n*(1+.25*(stage-1))*(shield>0?.3:1));
+  if(playing&&iframe<=0&&stats.hp<=real&&mates().some(([id,a])=>a.d.hp>0)){
+    down=true; stats.hp=0; downPos.copy(player.position); player.rotation.x=-Math.PI/2; return;
+  }
+  baseDmg(n);
+};
+const baseAI=updateEnemies;
+updateEnemies=dt=>{
+  const list=mates(), alive=list.filter(([id,a])=>a.d.hp>0);
+  if(down){
+    if(!alive.length){ down=false; startDefeat(); return; }
+    if(isHost) player.position.set(alive[0][1].d.x,0,alive[0][1].d.z);   // musuh mengejar rekan yang hidup
+  }
+  baseAI(dt);
+  if(down){ player.position.copy(downPos); dashT=0; player.rotation.x=-Math.PI/2; }
+  near=null;
+  if(!down) list.forEach(([id,a])=>{ if(a.d.hp<=0&&Math.hypot(a.d.x-player.position.x,a.d.z-player.position.z)<2.8) near=id; });
+  if(rev){
+    if(near!==rev.id||Math.hypot(player.position.x-rev.x,player.position.z-rev.z)>1) stopRevive('Revive dibatalkan');
+    else{
+      const before=rev.t; rev.t+=dt; player.scale.set(1,.82,1); armR.rotation.x=-1.2; armL.rotation.x=-1.2;
+      if((before*2|0)!==(rev.t*2|0)){ const a=avatars[rev.id].g.position; ring(a,2.5,0x4fe6a0); burst(a.clone().setY(.5),0x9dffc8,20,4); }
+      if(rev.t>=3){ room.ref.child('revive/'+rev.id).set(Date.now()); stopRevive('Rekan berhasil dibangkitkan'); }
+    }
+  }
+  const helper=down&&list.find(([id,a])=>a.d.rv&&a.d.rv.id===me);
+  $('rvBtn').style.display=down||rev?'none':'';
+  $('rvText').textContent=down?(helper?'Rekan sedang membangkitkanmu...':'Kamu tumbang. Tunggu rekan mendekat'):(rev?'Membangkitkan...':'Rekan tumbang');
+  $('rvBar').style.transform=`scaleX(${rev?Math.min(1,rev.t/3):helper?helper[1].d.rv.p:0})`;
+};
+setInterval(()=>{
+  if(!room){ rvSent=false; return; }
+  if(rev||rvSent){ room.ref.child('players/'+me+'/rv').set(rev?{id:rev.id,p:+(rev.t/3).toFixed(2)}:null); rvSent=!!rev; }
+},150);
+const baseUseT=useSkill; useSkill=s=>{ if(!down&&!rev) baseUseT(s); };
+const baseReset=resetHero; resetHero=()=>{ down=false; rev=null; player.rotation.x=0; player.scale.setScalar(1); baseReset(); };
+const baseFinisher=startFinisher; startFinisher=()=>{ if(down) revive(); stopRevive(); baseFinisher(); };
+const baseEnter=enterRoom;
+enterRoom=(ref,code,host)=>{
+  baseEnter(ref,code,host);
+  ref.child('revive/'+me).on('value',s=>{ if(s.val()){ if(down) revive(); s.ref.remove(); } });
+};
+const baseLeave=leaveRoom; leaveRoom=()=>{ if(room) room.ref.child('revive/'+me).off(); down=false; rev=null; baseLeave(); };
+pauseMenu.querySelectorAll('button')[1].onclick=()=>down?toast('Tidak bisa saat tumbang'):restartStage();
+
+const t1Render=renderer.render;
+renderer.render=(sc,cam)=>{
+  revBox.style.display=playing&&room&&(down||near)?'block':'none';
+  nf++; const now=performance.now();
+  if(now-fpsFrom>4000){ if(gfxAuto&&playing&&gfx>0&&nf*1000/(now-fpsFrom)<28) setGfx(gfx-1); nf=0; fpsFrom=now; }
+  t1Render(sc,cam);
 };
 
 /* ---------- Kontrol sentuh ---------- */
