@@ -1442,7 +1442,7 @@ runFinisher=(cam,dt)=>{
   if(f.q){
     if(++f.tick%3) hitStop=.001;
     f.left-=dt; const r=Math.max(0,f.left/f.q[2]);
-    $('qRing').style.transform=`scale(${1+r*1.2})`; $('qBar').style.transform=`scaleX(${r})`;
+    $('qRing').style.transform=`scale(${1+r*.5})`; $('qBar').style.transform=`scaleX(${r})`;
     if(f.left<=0){ endQte(false); if(!fin) return; }
   }else if(B.q&&!f.asked&&f.bt>=B.q[4]) askQte(B.q);
   const k=Math.min(1,f.bt/B.d), t=f.t, ok=f.ok[name];
@@ -2037,7 +2037,7 @@ startFinisher=()=>{
   const u=player.position.clone().sub(O).setY(0); if(u.length()<.1) u.set(0,0,1); u.normalize();
   const allies=Object.values(avatars).filter(a=>a.d&&a.d.hp>0);
   // urutan acak; Boss stage tinggi = pertarungan lebih panjang
-  const pool=['rush','dodge','leap','parry','run'].map(n=>[seeded(),n]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]).slice(0,3+Math.min(2,(stage-1)/2|0));
+  const pool=['rush','dodge','leap','parry','run','charge'].map(n=>[seeded(),n]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]).slice(0,stage>2?6:5);
   fin={O,u,s:V(u.z,0,-u.x),seq:[...pool,...(allies.length?['team']:[]),'clash'],allies,i:0,bt:0,t:0,tick:0,shown:-1,q:null,asked:false,ok:{},once:{},fails:0,
     zoom:0,p:.5,pending:0,done:0,dir:1,cam:camera.position.clone(),look:player.position.clone()};
   fin.dmg=Math.max(0,boss.hp-bossMax*.1)/(pool.length+allies.length);
@@ -2062,7 +2062,7 @@ function playFinisher(cam,dt){
   if(f.q){
     if(++f.tick%3) hitStop=.001;
     f.left-=dt; const r=Math.max(0,f.left/f.q[2]);
-    $('qRing').style.transform=`scale(${1+r*1.2})`; $('qBar').style.transform=`scaleX(${r})`;
+    $('qRing').style.transform=`scale(${1+r*.5})`; $('qBar').style.transform=`scaleX(${r})`;
     if(f.left<=0){ endQte(false); if(!fin) return; }
   }else if(B.q&&!f.asked&&f.bt>=B.q[4]) askQte(B.q);
   const k=Math.min(1,f.bt/B.d), t=f.t, ok=f.ok[name], d=f.dir, arc=Math.sin(k*3.14), col=EL[prof.el][1];
@@ -2088,6 +2088,9 @@ function playFinisher(cam,dt){
     const sw=Math.sin(t*15); h=[-2.6+sw*.7,0,0]; b=[-6.4+sw*.7,0,0]; c=[-4.5+Math.cos(t*1.3)*8,Math.sin(t*1.3)*8*d,2.2]; arm=-1.5+sw; barm=-1.5-sw;
     every(.13,()=>{ burst(W([-4.3,0,2.5]),0xfff2a0,18,10); noise(4000,1200,.08,.5); shakeA=Math.max(shakeA,.3); });
     if(ok) once('hit',()=>hurtBoss(f.dmg));
+  }else if(name==='charge'){
+    h=[-2.5-2*arc,0,2*arc]; b=[-6+5*arc,0,0]; c=[1,9*d,3]; arm=k<.6?-2.8:-.3; barm=-2.6+3*arc;
+    if(k>.2) once('atk',()=>bossStrike(W([-2,0,0]))); if(k>.7&&!f.q) once('hit',()=>hurtBoss(f.dmg));
   }else if(name==='team'){
     c=[-6+Math.cos(t)*16,Math.sin(t)*16,9]; look='b';
     f.allies.forEach((a,i)=>{ if(k>(i+1)/(f.allies.length+2)) once('a'+i,()=>{ fireball(a.g.position.clone().setY(2),core,(EL[a.d.el]||EL.petir)[1],.25); hurtBoss(f.dmg); }); });
@@ -2516,6 +2519,97 @@ renderer.render=(sc,cam)=>{
     if(show){ a.tag.textContent=a.d.n; a.tag.style.left=(v.x+1)/2*innerWidth+'px'; a.tag.style.top=(1-v.y)/2*innerHeight+'px'; }
   });
 };
+
+// === FONDASI 4: FINISHER PANJANG + GESTUR, VOTE MABAR, MINIMAL LEBIH RINGAN ===
+// q = [ikon, teks, batas detik, jumlah tap, detik muncul, jenis, arah geser]
+Object.assign(MOVES,{
+  rush:{d:4,title:'TERJANGAN',q:['➡','GESER KE KANAN: TEBAS!',2.8,1,1.2,'swipe',[1,0]]},
+  dodge:{d:4,title:'SERANGAN BOSS',q:['⬅','GESER KE KIRI: HINDAR!',2.6,1,.8,'swipe',[-1,0]]},
+  charge:{d:4.5,title:'SERANGAN BALIK',q:['⬆','GESER KE ATAS: COUNTER!',2.8,1,1.2,'swipe',[0,-1]]},
+  leap:{d:4.5,title:'PERTARUNGAN UDARA',q:['TAHAN','TAHAN, lalu LEPAS saat hijau!',4.5,1,.7,'release']},
+  run:{d:4.5,title:'HUJAN SERANGAN',q:['TAHAN','TAHAN: PERISAI!',3.8,1,1,'hold']},
+  parry:{d:4,title:'ADU TEBASAN',q:['TAP','TAP CEPAT: TANGKIS!',3.2,5,.9]}
+});
+const RETRY_STEP_ONLY=false;      // true = kalau gagal cukup ulang gerakan itu saja
+
+/* ---------- Gestur: seluruh layar bisa dipakai ---------- */
+$('qBtn').onpointerdown=null; $('qBtn').style.pointerEvents='none';
+qte.style.pointerEvents='auto'; qte.style.touchAction='none';
+let grab=null;
+function holdReset(){ fin.hold=0; $('qBtn').style.transform=''; }
+qte.onpointerdown=e=>{
+  e.preventDefault(); const f=fin; if(!f||!f.q) return;
+  initAudio(); try{ qte.setPointerCapture(e.pointerId); }catch(x){}
+  const type=f.q[5]||'tap';
+  if(type==='tap'){ f.taps++; tone('square',250+f.taps*60,1200,.12,.6); shakeA=.4; if(f.taps>=f.q[3]) endQte(true); }
+  else if(type==='swipe') grab={x:e.clientX,y:e.clientY};
+  else{ f.hold=.001; tone('sine',200,700,1.1,.4); }
+};
+qte.onpointermove=e=>{
+  const f=fin; if(!f||!f.q||f.q[5]!=='swipe'||!grab) return;
+  const dx=e.clientX-grab.x, dy=e.clientY-grab.y, len=Math.hypot(dx,dy);
+  if(len<40) return;
+  const d=f.q[6]; grab=null;
+  if((dx*d[0]+dy*d[1])/len>.5) endQte(true);             // toleransi arah sekitar 60 derajat
+  else toast('Arah salah, geser lagi!');
+};
+qte.onpointerup=qte.onpointercancel=()=>{
+  grab=null; const f=fin; if(!f||!f.q||!f.hold) return;
+  if(f.q[5]==='release'){ if(f.hold>=.6) return endQte(true); toast('Terlalu cepat, tahan lagi!'); }
+  holdReset();
+};
+const run10=runFinisher;
+runFinisher=(cam,dt)=>{
+  const f=fin;
+  if(f&&f.q&&f.hold>0&&innerWidth>innerHeight){
+    f.hold+=dt/1.3; const type=f.q[5];
+    $('qBtn').style.transform=`scale(${1+Math.min(1,f.hold)*.3})`;
+    if(type==='release'&&f.hold>=.6){ $('qBtn').textContent='LEPAS!'; $('qBtn').style.background='radial-gradient(#8dffb0,#0a6a30)'; }
+    if(type==='hold'&&f.hold>=.85) endQte(true);
+    else if(f.hold>2){ holdReset(); toast('Terlalu lama, ulangi!'); $('qBtn').textContent=f.q[0]; }
+  }
+  run10(cam,dt);
+};
+const ask10=askQte; askQte=q=>{ ask10(q); fin.hold=0; grab=null; $('qBtn').style.transform=''; $('qBtn').style.fontSize=q[5]==='swipe'?'56px':'20px'; };
+const end10=endQte;
+endQte=ok=>{
+  const f=fin; end10(ok); $('qBtn').style.transform=''; f.hold=0;
+  if(ok) return;
+  if(RETRY_STEP_ONLY||(room&&!isHost)){ f.asked=false; f.bt=Math.max(0,f.q?0:MOVES[f.seq[f.i]].q[4]-.5); }  // tamu: ulang gerakan
+  else{ toast('Gagal! Ulangi dari sebelum Epic Finisher'); backToFight(); }
+};
+
+/* ---------- Mabar: semua pemain hidup harus menekan FINISHER ---------- */
+let myReady='', nReady=0, total=0;
+const voteId=()=>(isHost?runId+'-'+finTries:myRun+'-'+(netW&&netW.ft||0));
+finBtn.onpointerdown=e=>{
+  e.preventDefault(); if(!finNear) return;
+  if(!room) return startFinisher();
+  myReady=voteId(); room.ref.child('players/'+me+'/rd').set(myReady); tone('sine',500,900,.2,.5);
+};
+const st10=startFinisher; startFinisher=()=>{ st10(); if(fin){ fin.ft=netW?netW.ft||0:0; fin.hold=0; } };
+const t10Render=renderer.render;
+renderer.render=(sc,cam)=>{
+  t10Render(sc,cam);
+  if(!room) return;
+  if(!isHost&&state==='finisher'&&fin&&netW&&netW.ft>fin.ft&&fin.seq[fin.i]!=='lose'&&fin.seq[fin.i]!=='boom'){ qte.style.display='none'; backToFight(); }  // host gagal
+  if(!finReady) return;
+  const token=voteId(), mates2=Object.values(avatars).filter(a=>a.d&&a.d.hp>0);
+  total=mates2.length+(down?0:1); nReady=mates2.filter(a=>a.d.rd===token).length+(!down&&myReady===token?1:0);
+  if(myReady===token) finBtn.textContent=`Menunggu rekan ${nReady}/${total}`;
+  else if(finNear) finBtn.textContent=`⚔ FINISHER (${nReady}/${total} siap)`;
+  if(isHost&&playing&&total>0&&nReady===total) startFinisher();
+};
+
+/* ---------- Minimal: paling ringan ---------- */
+const clutter=scene.children.filter(o=>o.isInstancedMesh&&o.material===ruin&&o.count===220);
+const gfx10=useGfx;
+useGfx=(minimal,level)=>{
+  gfx10(minimal,level);
+  if(minimal){ GFX[0].fx=.1; renderer.setPixelRatio(Math.min(devicePixelRatio,1)*.45); renderer.setSize(innerWidth,innerHeight); }
+  embers.visible=dust.visible=!minimal; clutter.forEach(o=>o.visible=!minimal);
+};
+useGfx(gfxAuto,gfx);
 
 /* ---------- Kontrol sentuh ---------- */
 const joy=$('joy'), knob=$('knob');
