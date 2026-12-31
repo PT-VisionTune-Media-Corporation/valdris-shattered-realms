@@ -2648,7 +2648,7 @@ awBtn.onpointerdown=e=>{
   initAudio();
   if(!canAw()) return toast(!dying?'Syarat: HP pernah sekarat (25% ke bawah)':stats.hp<stats.maxHp?'Syarat: HP harus penuh':'Syarat: Mana harus penuh');
   try{ awBtn.setPointerCapture(e.pointerId); }catch(x){}
-  charge=.001; say('Tahan 8 detik...'); tone('sawtooth',40,300,8,.5);
+  charge=.001; say('Tahan 5 detik...'); tone('sawtooth',40,300,8,.5);
 };
 awBtn.onpointerup=awBtn.onpointercancel=()=>cancelCharge('Awakening batal: tombol dilepas');
 function sendAw(){ if(room) room.ref.child('players/'+me+'/aw').set(awOn?1:0); }
@@ -2725,7 +2725,7 @@ const ai11=updateEnemies; updateEnemies=dt=>{
     else{
       const t=charge; charge+=dt; armR.rotation.x=armL.rotation.x=-2.6; shakeA=Math.max(shakeA,charge*.04);
       if((t*2|0)!==(charge*2|0)){ ring(player.position,2+charge*.6,RED,.5); redBolt(player.position); }
-      if(charge>=8) startAwake();
+      if(charge>=5) startAwake();
     }
   }
   if(awOn){
@@ -2753,7 +2753,7 @@ ring=(p,r,color,life=.5)=>{
 const t11Render=renderer.render;
 renderer.render=(sc,cam)=>{
   const can=canAw(), flap=Math.sin(performance.now()*.006)*.3;
-  awBtn.textContent=awOn?Math.ceil(10-awT)+'s':charge>0?Math.ceil(8-charge):'AWAKEN';
+  awBtn.textContent=awOn?Math.ceil(10-awT)+'s':charge>0?Math.ceil(5-charge):'AWAKEN';
   awBtn.style.opacity=awOn||charge>0||can?1:.35; awBtn.style.boxShadow=can?'0 0 20px #f00':'';
   [...SKILLS.slice(1).map(k=>k.el),jumpBtn].forEach(el=>el.style.filter=awOn?'grayscale(1) brightness(.4)':'');
   wings.children[0].rotation.y=flap; wings.children[1].rotation.y=-flap;
