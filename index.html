@@ -1239,7 +1239,7 @@ renderer.render=(sc,cam)=>{
   if(inLobby){ cam.position.set(Math.sin(camYaw)*5.5,2.6,Math.cos(camYaw)*5.5); cam.lookAt(0,1.4,0); }
   Object.values(avatars).forEach(a=>{
     a.g.visible=!inLobby&&!!a.d; if(!a.d) return;
-    const p=a.g.position; p.x+=(a.d.x-p.x)*.2; p.z+=(a.d.z-p.z)*.2;
+    const p=a.g.position; sampleNet(a,p);
     a.g.rotation.set(a.d.hp>0?0:-Math.PI/2,a.d.r,0,'YXZ');
     a.swing=Math.max(0,a.swing-.07); a.arm.rotation.x=-.2-2.3*a.swing;
   });
@@ -1270,6 +1270,7 @@ const gfxBtn=smallBtn('',()=>{
   drawLobby();
 },$('upA').parentNode);
 smallBtn('Logout',async()=>{
+  if(auth&&auth.currentUser&&auth.currentUser.isAnonymous&&!confirm('Logout Guest membuat progresnya tidak bisa diakses lagi. Hubungkan Google dulu. Tetap logout?')) return;
   leaveRoom(); saveProf();
   if(cloud){
     cloud=false; await auth.signOut();
@@ -2708,13 +2709,16 @@ remoteCast=(a,i)=>{
 /* ---------- Aturan selama mengisi & Awakening ---------- */
 const u11=useSkill; useSkill=s=>{
   cancelCharge('Awakening dibatalkan');
-  if(awOn&&SKILLS.indexOf(s)!==0) return toast('Saat Awakening hanya bisa Serang');
+  if(awOn&&SKILLS.indexOf(s)>1) return toast('Saat Awakening: Serang, Dash, Lompat, Counter');
   u11(s);
 };
-const j11=jump; jump=()=>{ cancelCharge('Awakening dibatalkan'); if(!awOn) j11(); };
+const j11=jump; jump=()=>{ cancelCharge('Awakening dibatalkan'); j11(); };
 const rv11=$('rvBtn').onpointerdown; $('rvBtn').onpointerdown=e=>{ if(!awOn) rv11(e); };
 const d11=damagePlayer; damagePlayer=n=>{
-  if(awOn) return;                                        // kebal selama Awakening
+  if(awOn){ // kebal, tetapi Perfect Dodge tetap membuka Counter
+    if(performance.now()-dashAt<500&&counterT<=0){ counterT=1.5; hitStop=.15; flash('#7fe3ff',.35); say('PERFECT DODGE! Tekan COUNTER'); }
+    return;
+  }
   if(iframe<=0) cancelCharge('Awakening batal: kena serangan');
   d11(n); if(stats.hp<=stats.maxHp*.25) dying=true;
 };
@@ -2755,7 +2759,7 @@ renderer.render=(sc,cam)=>{
   const can=canAw(), flap=Math.sin(performance.now()*.006)*.3;
   awBtn.textContent=awOn?Math.ceil(10-awT)+'s':charge>0?Math.ceil(5-charge):'AWAKEN';
   awBtn.style.opacity=awOn||charge>0||can?1:.35; awBtn.style.boxShadow=can?'0 0 20px #f00':'';
-  [...SKILLS.slice(1).map(k=>k.el),jumpBtn].forEach(el=>el.style.filter=awOn?'grayscale(1) brightness(.4)':'');
+  SKILLS.slice(2).map(k=>k.el).forEach(el=>el.style.filter=awOn?'grayscale(1) brightness(.4)':'');
   wings.children[0].rotation.y=flap; wings.children[1].rotation.y=-flap;
   Object.values(avatars).forEach(a=>{ if(!a.d) return; setForm(a.g,a.arm,!!a.d.aw); if(a.d.aw){ a.arm.children[1].material.color.setHex(RED); a.arm.children[1].material.emissive.setHex(RED); } });
   t11Render(sc,cam);
@@ -2846,6 +2850,136 @@ function loop(){
   renderer.render(scene,camera);
 }
 loop();
+
+// === AKUN: persistence LOCAL, auto-login, hubungkan Google, hapus akun ===
+{const hAw=hitAt; hitAt=(p,r,d,...a)=>hAw(p,r,awOn?d*1.6:d,...a);}
+const gp=()=>new firebase.auth.GoogleAuthProvider();
+const useRedirect=()=>firebaseConfig.authDomain===location.host; // redirect hanya andal bila same-origin
+const blank=()=>({name:'Tamu'+(100+Math.random()*900|0),coins:0,xp:0,atk:0,hp:0,el:'petir',stage:1});
+let loadedUid=null;
+async function enterUser(u){
+  if(!u||loadedUid===u.uid) return;
+  loadedUid=me=u.uid; prof.name=u.displayName||prof.name; cloud=false;
+  if(db){ try{ const v=(await db.ref('users/'+me).once('value')).val(); if(v) Object.assign(prof,v); cloud=true; saveProf(); }catch(e){ toast('Data cloud gagal dimuat'); } }
+  showLobby();
+}
+async function authFail(e){
+  if(e.code==='auth/credential-already-in-use'&&e.credential){
+    if(!confirm('Akun Google ini sudah punya akun VALDRIS. OK: masuk ke akun itu (progres Guest ini tidak dipindahkan dan tidak bisa diakses lagi). Batal: tetap Guest.')) return;
+    prof=blank(); loadedUid=null;
+    try{ await enterUser((await auth.signInWithCredential(e.credential)).user); }catch(x){ toast('Gagal masuk: '+x.code); }
+  } else toast(e.code==='auth/provider-already-linked'?'Akun sudah terhubung':'Autentikasi gagal: '+(e.code||e.message));
+}
+const session=ready.then(async()=>{
+  if(!auth) return null;
+  await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>toast('Browser tidak bisa menyimpan sesi'));
+  auth.getRedirectResult().catch(authFail);
+  return new Promise(ok=>{ const off=auth.onAuthStateChanged(u=>{ off(); ok(u); }); });
+});
+enterGame=()=>{ let u=null; loading('Memuat Valdris',[['Memeriksa sesi',()=>limit(session,8000).then(x=>u=x).catch(()=>{})],compile]).then(()=>u?enterUser(u):loginUI.style.display='flex'); };
+$('gLogin').onclick=async()=>{
+  await session; if(!auth) return toast('Firebase belum siap');
+  try{ if(useRedirect()) return await auth.signInWithRedirect(gp()); loadedUid=null; await enterUser((await auth.signInWithPopup(gp())).user); }catch(e){ authFail(e); }
+};
+smallBtn('Hubungkan Google',async()=>{
+  await session; if(!auth) return toast('Firebase belum siap');
+  const cur=auth.currentUser;
+  if(cur&&!cur.isAnonymous) return toast('Akun sudah terhubung');
+  if(!confirm('Progres Guest akan dipertahankan. Hubungkan akun Google?')) return;
+  try{
+    // login anonim dulu bila belum ada; minta tekan lagi agar popup tidak diblokir
+    if(!cur){ const u=(await auth.signInAnonymously()).user; loadedUid=me=u.uid; cloud=!!db; saveProf(); return toast('Akun Guest siap. Tekan Hubungkan Google sekali lagi'); }
+    if(useRedirect()) return await cur.linkWithRedirect(gp());
+    await cur.linkWithPopup(gp()); saveProf(); toast('Google terhubung, progres aman');
+  }catch(e){ authFail(e); }
+},$('upA').parentNode,$('lbInfo'));
+smallBtn('Hapus Akun',()=>{
+  const u=auth&&auth.currentUser; if(!u||!db) return toast('Belum ada akun cloud');
+  if(!confirm('Menghapus akun akan menghilangkan permanen: stage, level, koin, upgrade, statistik, pengaturan.')) return;
+  if(!confirm('Saya memahami konsekuensinya.'+(u.isAnonymous?' Akun Guest tidak punya autentikasi ulang.':''))) return;
+  if(prompt('Ketik: HAPUS AKUN SAYA')!=='HAPUS AKUN SAYA') return toast('Dibatalkan');
+  const d=document.createElement('div'); d.style.cssText='position:fixed;inset:0;z-index:99;background:#000e;display:flex;gap:16px;align-items:center;justify-content:center';
+  const no=document.createElement('button'), yes=document.createElement('button'); no.textContent='Batal'; yes.disabled=true; d.append(no,yes); document.body.appendChild(d);
+  let n=10; yes.textContent='Tunggu 10s';
+  const t=setInterval(()=>{ n--; yes.textContent=n>0?'Tunggu '+n+'s':'HAPUS PERMANEN'; if(n<=0){ yes.disabled=false; clearInterval(t); } },1000);
+  no.onclick=()=>{ clearInterval(t); d.remove(); };
+  yes.onclick=async()=>{
+    d.remove(); const ref=db.ref('users/'+u.uid); let backup=null, removed=false;
+    try{
+      if(!u.isAnonymous) await u.reauthenticateWithPopup(gp());
+      leaveRoom(); cloud=false; backup=(await ref.once('value')).val();
+      await ref.remove(); removed=true; await u.delete();
+    }catch(e){
+      if(removed&&backup) await ref.set(backup).catch(()=>{});
+      cloud=!!db; return toast('Penghapusan gagal: '+(e.code||e.message));
+    }
+    localStorage.removeItem('valdris'); prof=blank(); loadedUid=null; inLobby=false; lobbyUI.style.display='none'; loginUI.style.display='flex'; toast('Akun VALDRIS telah dihapus');
+  };
+},$('upA').parentNode,$('lbInfo'));
+
+// === INTERPOLASI PEMAIN LAIN (buffer 200 ms, ekstrapolasi maks 150 ms) ===
+function sampleNet(a,p){
+  const now=performance.now(), d=a.d, b=a.buf||(a.buf=[]), l=b[b.length-1];
+  if(!l||l.x!==d.x||l.z!==d.z){
+    if(l&&now-l.t>400) b.push({t:now-150,x:l.x,z:l.z});
+    b.push({t:now,x:d.x,z:d.z}); if(b.length>8) b.shift();
+  }
+  const T=now-200; let i=b.length-1; while(i>0&&b[i-1].t>T) i--;
+  const B=b[i], A=b[i-1]||B, k=B.t>A.t?Math.max(0,Math.min((T-A.t)/(B.t-A.t),1+Math.min(150,Math.max(0,T-B.t))/(B.t-A.t))):1;
+  const x=A.x+(B.x-A.x)*k, z=A.z+(B.z-A.z)*k;
+  if(Math.hypot(x-p.x,z-p.z)>8) p.set(x,p.y,z); else { p.x+=(x-p.x)*.5; p.z+=(z-p.z)*.5; }
+}
+// === MODEL KESATRIA: armor berlapis sesuai referensi (geometri digabung per sendi) ===
+(()=>{
+const PM=(color,metalness,roughness,e=0)=>new THREE.MeshStandardMaterial({color,metalness,roughness,emissive:e,flatShading:true});
+const dk=PM(0x3b404d,.7,.38), au=PM(0xd29a3c,.8,.32), red=PM(0xc0141c,.1,.7,0x2a0000), blue=PM(0x66ccff,0,.4,0x2299ff), core=PM(0xff7a1a,.2,.3,0xd93a00);
+player.traverse(c=>{ if(!c.isMesh) return; const m=c.material, h=m.color&&m.color.getHex();
+  if([0x9aa2b4,0x444a5c,0x8a93a8].includes(h)){ m.color.setHex(0x3b404d); m.metalness=.7; m.roughness=.38; }
+  if(c.geometry.type==='ConeGeometry'&&c.parent===player) c.visible=false; });
+const oldPlume=player.children.find(c=>c.isMesh&&c.material.color.getHex()===0xa32d22); if(oldPlume) oldPlume.visible=false;
+const plate=(pts,depth,bevel=.025)=>{ const sh=new THREE.Shape(pts.map(p=>new THREE.Vector2(p[0],p[1])));
+  return new THREE.ExtrudeGeometry(sh,{depth,bevelEnabled:true,bevelThickness:bevel,bevelSize:bevel,bevelSegments:1}); };
+function kit(parent,mat,list){                  // [geo,x,y,z,sx,sy,sz,rz] -> satu mesh
+  const pos=[], o=new THREE.Object3D();
+  list.forEach(([g,x,y,z,sx=1,sy=1,sz=1,rz=0])=>{ const n=g.index?g.toNonIndexed():g.clone(); o.position.set(x,y,z); o.scale.set(sx,sy,sz); o.rotation.set(0,0,rz); o.updateMatrix(); n.applyMatrix4(o.matrix); pos.push(...n.attributes.position.array); });
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.computeVertexNormals();
+  const m=new THREE.Mesh(g,mat); m.castShadow=true; parent.add(m); return m;
+}
+const chest=plate([[-.36,.2],[-.2,.3],[0,.24],[.2,.3],[.36,.2],[.27,-.12],[0,-.28],[-.27,-.12]],.08,.04);
+const lame=plate([[-.21,.05],[0,.02],[.21,.05],[.17,-.05],[0,-.09],[-.17,-.05]],.05);
+const tasset=plate([[-.13,.1],[.13,.1],[.11,-.17],[0,-.3],[-.11,-.17]],.05);
+const dia=plate([[0,.21],[.14,0],[0,-.21],[-.14,0]],.02,.015);
+const cap=new THREE.SphereGeometry(.29,10,5,0,6.283,0,1.7), rim=new THREE.TorusGeometry(.285,.022,4,12).rotateX(Math.PI/2);
+kit(player,dk,[[chest,0,1.55,.16],[lame,0,1.19,.2],[lame,0,1.08,.19,.92],[lame,0,.99,.18,.86],
+  ...[-1,1].flatMap(x=>[[cap,x*.57,1.88,0,1.05,.8,1.1,-x*.45],[cap,x*.66,1.76,0,.82,.7,.95,-x*.75],[tasset,x*.24,.82,.22,1,1,1,x*.14]])]);
+kit(player,au,[[dia,0,1.52,.27,1.25,1.2,1],[dia,0,.92,.28,.75,.55,1.5],
+  ...[-1,1].flatMap(x=>[[rim,x*.57,1.85,0,1.05,1,1.1,-x*.45],[rim,x*.66,1.73,0,.82,1,.95,-x*.75],[lame,x*.2,1.79,.24,.9,.35,1,x*.28],[tasset,x*.24,.69,.23,.3,.4,1,x*.14]]),
+  [new THREE.BoxGeometry(.05,.34,.06),0,2.3,.27],[rim,0,2.2,0,1.06,1,1.06]]);
+kit(player,core,[[dia,0,1.52,.31,.8,.8,1]]);
+const face=plate([[-.2,.03],[0,-.02],[.2,.03],[.13,-.17],[0,-.25],[-.13,-.17]],.06);
+kit(player,dk,[[face,0,2.07,.23]]);
+kit(player,blue,[[plate([[-.19,.035],[0,-.015],[.19,.035],[.17,-.02],[0,-.07],[-.17,-.02]],.02,.008),0,2.14,.31]]);
+const curve=new THREE.CatmullRomCurve3([[0,2.36,.08],[0,2.62,.02],[0,2.66,-.24],[0,2.46,-.44],[0,2.2,-.5]].map(v=>new THREE.Vector3(...v)));
+const tube=new THREE.TubeGeometry(curve,14,.11,7), tp=tube.attributes.position, c=new THREE.Vector3();
+for(let i=0;i<=14;i++){ const k=1-.75*i/14; curve.getPointAt(i/14,c); for(let j=0;j<=7;j++){ const n=i*8+j; tp.setXYZ(n,c.x+(tp.getX(n)-c.x)*k*.6,c.y+(tp.getY(n)-c.y)*k,c.z+(tp.getZ(n)-c.z)*k); } }
+kit(player,red,[[tube,0,0,0]]);
+const flare=new THREE.CylinderGeometry(.14,.1,.28,8), band=new THREE.TorusGeometry(.14,.02,4,10).rotateX(Math.PI/2), knee=plate([[0,.15],[.11,.03],[0,-.14],[-.11,.03]],.06);
+kit(foreL,dk,[[flare,0,-.24,0]]); kit(foreL,au,[[band,0,-.11,0]]);
+kit(armR,dk,[[flare,0,-.56,0]]); kit(armR,au,[[band,0,-.43,0],[plate([[-.3,.02],[-.1,.07],[0,.04],[.1,.07],[.3,.02],[.08,-.06],[-.08,-.06]],.07).rotateX(Math.PI/2),0,-.72,.14],
+  [new THREE.OctahedronGeometry(.08),0,-.75,-.19]]);
+kit(armR,core,[[new THREE.OctahedronGeometry(.075),0,-.67,.18]]);
+kit(armR,dk,[[new THREE.CylinderGeometry(.04,.04,.3,6).rotateX(Math.PI/2),0,-.75,-.01]]);
+[shinL,shinR].forEach(l=>{ kit(l,dk,[[knee,0,0,.09]]); kit(l,au,[[knee,0,0,.15,.5,.55,.5],[band,0,-.27,0,.95,1,.95]]); });
+// jubah: kain merah prosedural dengan tepi emas
+const cv=document.createElement('canvas'); cv.width=128; cv.height=256; const x=cv.getContext('2d');
+x.fillStyle='#a3101c'; x.fillRect(0,0,128,256);
+for(let i=0;i<1600;i++){ x.fillStyle=i%2?'#0002':'#ff554418'; x.fillRect(Math.random()*128,Math.random()*256,1,5); }
+x.strokeStyle='#d9a441'; x.lineWidth=6; x.strokeRect(5,-8,118,257);
+x.lineWidth=3; x.beginPath(); for(let i=0;i<=4;i++) x.lineTo(10+i*27,i%2?214:238); x.stroke();
+cape.material.map=new THREE.CanvasTexture(cv); cape.material.color.setHex(0xffffff); cape.material.needsUpdate=true;
+const cp=cape.geometry.attributes.position; for(let i=0;i<cp.count;i++) cp.setX(i,cp.getX(i)*(1-cp.getY(i)/1.45*.55));
+player.add(wings); player.add(armR);           // urutan anak dipertahankan untuk avatar/Awakening
+})();
 </script>
 </body>
 </html>
