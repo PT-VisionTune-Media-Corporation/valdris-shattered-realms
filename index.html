@@ -2611,6 +2611,156 @@ useGfx=(minimal,level)=>{
 };
 useGfx(gfxAuto,gfx);
 
+// === FONDASI 5: AWAKENING, AEGIS 15 DETIK, ARENA & OPTIMASI ===
+SKILLS[5].cd=15;
+const RED=0xff1a30;
+let dying=false, charge=0, awOn=false, awT=0, awStep=0, awSwap=[];
+const css5=document.createElement('style');
+css5.textContent="#bars.aw .bar{border-color:#ff2030;box-shadow:0 0 14px #f00;animation:jolt .12s infinite}#bars.aw .bar i{background:linear-gradient(#ff3848,#6a0008)!important}"+
+"#bars.aw .bar::after{content:'';position:absolute;inset:0;background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='16'%3E%3Cpath d='M0 9L9 3L15 12L24 5L31 13L39 4L48 9' fill='none' stroke='%23ffe0e6' stroke-width='1.6'/%3E%3C/svg%3E\");animation:zap .22s linear infinite}"+
+"#bars.aw .bar span{z-index:2}#combo{right:140px!important}@keyframes zap{to{background-position:48px 0}}@keyframes jolt{50%{transform:translateX(2px)}}";
+document.head.appendChild(css5);
+
+/* ---------- Wujud: sayap & aura (ikut tersalin ke avatar pemain lain) ---------- */
+const wingShape=new THREE.Shape();
+[[.15,0],[.7,.9],[2.1,1.35],[1.6,.55],[1.95,-.1],[1.25,-.05],[1.3,-.8],[.7,-.3]].forEach(([x,y],i)=>i?wingShape.lineTo(x,y):wingShape.moveTo(x,y));
+const wingGeo=new THREE.ShapeGeometry(wingShape), wings=new THREE.Group();
+[-1,1].forEach(s=>{
+  const side=new THREE.Group(), dark=M(wingGeo,new THREE.MeshBasicMaterial({color:0x4a000a,side:THREE.DoubleSide})), edge=M(wingGeo,lit(RED,.55));
+  dark.scale.x=s; edge.scale.set(s*1.12,1.12,1); edge.position.z=-.03; side.add(dark,edge); wings.add(side);
+});
+const awAura=M(new THREE.ConeGeometry(1.15,3.6,14,1,true),lit(RED,.22)); awAura.position.set(0,.2,.42); wings.add(awAura);
+wings.position.set(0,1.6,-.42); wings.visible=false; player.add(wings); player.add(armR);   // lengan pedang tetap terakhir
+function setForm(g,arm,on){
+  g.children[g.children.length-2].visible=on; g.scale.setScalar(on?1.25:1);
+  const blade=arm.children[1]; blade.scale.set(on?2.5:1,on?2.5:1,on?1.9:1); blade.position.z=on?1.45:.85;
+}
+const awSkin=new THREE.MeshStandardMaterial({color:0x2a0308,emissive:0x550008,metalness:.6,roughness:.4});
+
+/* ---------- Tombol, tahan 8 detik ---------- */
+const awBtn=document.createElement('button');
+awBtn.className='act'; awBtn.style.cssText='right:66px;bottom:234px;width:58px;height:58px;background:#b00012;border-color:#ff6070;font-size:11px';
+$('acts').appendChild(awBtn);
+const canAw=()=>dying&&!awOn&&stats.hp>=stats.maxHp&&stats.mp>=stats.maxMp;
+function cancelCharge(msg){ if(charge<=0) return; charge=0; if(msg) toast(msg); }
+awBtn.onpointerdown=e=>{
+  e.preventDefault(); if(!playing||down||awOn) return;
+  initAudio();
+  if(!canAw()) return toast(!dying?'Syarat: HP pernah sekarat (25% ke bawah)':stats.hp<stats.maxHp?'Syarat: HP harus penuh':'Syarat: Mana harus penuh');
+  try{ awBtn.setPointerCapture(e.pointerId); }catch(x){}
+  charge=.001; say('Tahan 8 detik...'); tone('sawtooth',40,300,8,.5);
+};
+awBtn.onpointerup=awBtn.onpointercancel=()=>cancelCharge('Awakening batal: tombol dilepas');
+function sendAw(){ if(room) room.ref.child('players/'+me+'/aw').set(awOn?1:0); }
+function startAwake(){
+  charge=0; awOn=true; awT=0; dying=false; awStep=0; counterT=0;
+  player.traverse(c=>{ if(c.isMesh&&c.material!==armR.children[1].material&&c!==cape&&!wings.getObjectById(c.id)){ awSwap.push([c,c.material]); c.material=awSkin; } });
+  setForm(player,armR,true); armR.children[1].material.color.setHex(RED); armR.children[1].material.emissive.setHex(RED); glow.color.setHex(RED);
+  $('bars').classList.add('aw'); flash('#ff0018',.85); ring(player.position,10,RED,.8); crater(player.position,7); pillar(player.position,RED,22);
+  noise(3000,50,1.6,1.6); tone('sawtooth',220,35,1.6,1.3); shakeA=2; hitStop=.25; showBanner('AWAKENING',1.6); sendAw();
+}
+function endAwake(){
+  if(!awOn) return;
+  awOn=false; awSwap.forEach(([c,m])=>c.material=m); awSwap=[];
+  setForm(player,armR,false); applyProf(); $('bars').classList.remove('aw'); say('Awakening berakhir'); sendAw();
+}
+function redBolt(o){                                      // petir merah di sekitar tubuh
+  const m=lit(0xff4050), g=new THREE.Group(); let p=V(o.x+rnd(1.6),o.y+4.2,o.z+rnd(1.6));
+  for(let i=0;i<4;i++){
+    const q=p.clone().add(V(rnd(.8),-1,rnd(.8))), d=q.clone().sub(p), s=M(new THREE.CylinderGeometry(.035,.035,d.length(),3),m);
+    s.position.copy(p).addScaledVector(d,.5); s.quaternion.setFromUnitVectors(V(0,1,0),d.normalize()); g.add(s); p=q;
+  }
+  fx(g,.18,(x,k)=>m.opacity=1-k);
+}
+
+/* ---------- Tebasan Awakening: 3 pola raksasa ---------- */
+function bigArc(tilt,r,color,dir){
+  const g=new THREE.Group(), t=new THREE.Group(), m=lit(color), a=M(new THREE.RingGeometry(r*.45,r,40,1,-Math.PI/2-1.5,3),m);
+  a.rotation.x=-Math.PI/2; t.rotation.z=tilt; t.add(a); g.add(t); g.position.copy(player.position).setY(player.position.y+1.6); g.rotation.y=player.rotation.y;
+  fx(g,.38,(o,k)=>{ a.rotation.z=dir*(k*2.2-1.1); m.opacity=1-k*k; o.scale.setScalar(.75+k*.5); });
+}
+function awVisual(n){
+  const o=player.position.clone(), d=fwd();
+  if(n===0){ bigArc(.12,9,RED,1); bigArc(-.12,6,0xffd0d8,1); ring(o,9,RED,.45); }
+  else if(n===1){
+    bigArc(.95,9,RED,1); bigArc(-.95,9,RED,-1);
+    const m=lit(RED), w=M(new THREE.TorusGeometry(3.2,.45,6,24,Math.PI),m); w.rotation.x=Math.PI/2;
+    const g=new THREE.Group(); g.add(w); g.rotation.y=player.rotation.y;
+    fx(g,.55,(x,k)=>{ x.position.copy(o).addScaledVector(d,2+k*16).setY(1.2); x.scale.setScalar(1+k); m.opacity=1-k; });
+  }else{
+    bigArc(1.57,11,RED,1);
+    [3,6,9,12].forEach((dist,i)=>later(i*.06,()=>{ const p=o.clone().addScaledVector(d,dist); crater(p,3.2); pillar(p,RED,10); }));
+  }
+  redBolt(o); shakeA=Math.max(shakeA,1.3); noise(2600,70,.45,1.4); tone('sawtooth',120,30,.45,1.1);
+}
+const c0=SKILLS[0].cast;
+SKILLS[0].cast=s=>{
+  if(!awOn) return c0(s);
+  const n=awStep++%3; s.left=.38; atkD=atkT=.3; pose=POSES[[1,0,4][n]]; addCombo(); awVisual(n);
+  later(.1,()=>{ hitAt(at(n===2?7:3.5,1),n===2?7:5.5,n===2?140:75); hitStop=.09; });
+};
+const rc11=remoteCast;
+remoteCast=(a,i)=>{
+  if(i!==0||!a.d.aw) return rc11(a,i);
+  a.swing=1; a.n=((a.n||0)+1)%3; if(SET.seeFx&&a.d.sf!==0) asActor(a,()=>awVisual(a.n));
+};
+
+/* ---------- Aturan selama mengisi & Awakening ---------- */
+const u11=useSkill; useSkill=s=>{
+  cancelCharge('Awakening dibatalkan');
+  if(awOn&&SKILLS.indexOf(s)!==0) return toast('Saat Awakening hanya bisa Serang');
+  u11(s);
+};
+const j11=jump; jump=()=>{ cancelCharge('Awakening dibatalkan'); if(!awOn) j11(); };
+const rv11=$('rvBtn').onpointerdown; $('rvBtn').onpointerdown=e=>{ if(!awOn) rv11(e); };
+const d11=damagePlayer; damagePlayer=n=>{
+  if(awOn) return;                                        // kebal selama Awakening
+  if(iframe<=0) cancelCharge('Awakening batal: kena serangan');
+  d11(n); if(stats.hp<=stats.maxHp*.25) dying=true;
+};
+const ai11=updateEnemies; updateEnemies=dt=>{
+  ai11(dt);
+  if(charge>0){
+    if(down||Math.hypot(jx,jy)>.2) cancelCharge('Awakening batal: kamu bergerak');
+    else{
+      const t=charge; charge+=dt; armR.rotation.x=armL.rotation.x=-2.6; shakeA=Math.max(shakeA,charge*.04);
+      if((t*2|0)!==(charge*2|0)){ ring(player.position,2+charge*.6,RED,.5); redBolt(player.position); }
+      if(charge>=8) startAwake();
+    }
+  }
+  if(awOn){
+    const t=awT; awT+=dt; const k=Math.min(1,awT/10);
+    stats.mp=stats.maxMp*(1-k); stats.hp=Math.min(stats.hp,stats.maxHp*(1-.75*k)); darkT=.15;
+    if((t*8|0)!==(awT*8|0)) redBolt(player.position);
+    if(k>=1||down) endAwake();
+  }
+};
+function dropAw(){ endAwake(); charge=0; }
+const reset11=resetHero; resetHero=()=>{ dropAw(); dying=false; reset11(); };
+const fin11=startFinisher; startFinisher=()=>{ dropAw(); fin11(); };
+const clean11=cleanUp; cleanUp=()=>{ dropAw(); clean11(); };
+const def11=startDefeat; startDefeat=()=>{ dropAw(); def11(); };
+
+/* ---------- Arena: lambang berpendar + geometri cincin dipakai ulang ---------- */
+const emblemMat=lit(THEMES[0].hot,.22);
+[[11,11.25],[14,14.1],[4,4.12]].forEach(([a,b])=>part(scene,new THREE.RingGeometry(a,b,64),emblemMat,0,.05,0).rotation.x=-Math.PI/2);
+const th11=applyTheme; applyTheme=()=>{ th11(); emblemMat.color.setHex(theme().hot); };
+const ringGeo=new THREE.RingGeometry(.8,1,48);
+ring=(p,r,color,life=.5)=>{
+  const m=M(ringGeo,lit(color)); m.userData.ghost=true;   // geometri bersama, jangan dibuang
+  m.rotation.x=-Math.PI/2; m.position.set(p.x,.12,p.z); fx(m,life,(o,k)=>{ o.scale.setScalar(.2+r*k); o.material.opacity=1-k; });
+};
+const t11Render=renderer.render;
+renderer.render=(sc,cam)=>{
+  const can=canAw(), flap=Math.sin(performance.now()*.006)*.3;
+  awBtn.textContent=awOn?Math.ceil(10-awT)+'s':charge>0?Math.ceil(8-charge):'AWAKEN';
+  awBtn.style.opacity=awOn||charge>0||can?1:.35; awBtn.style.boxShadow=can?'0 0 20px #f00':'';
+  [...SKILLS.slice(1).map(k=>k.el),jumpBtn].forEach(el=>el.style.filter=awOn?'grayscale(1) brightness(.4)':'');
+  wings.children[0].rotation.y=flap; wings.children[1].rotation.y=-flap;
+  Object.values(avatars).forEach(a=>{ if(!a.d) return; setForm(a.g,a.arm,!!a.d.aw); if(a.d.aw){ a.arm.children[1].material.color.setHex(RED); a.arm.children[1].material.emissive.setHex(RED); } });
+  t11Render(sc,cam);
+};
+
 /* ---------- Kontrol sentuh ---------- */
 const joy=$('joy'), knob=$('knob');
 let joyId=null, jx=0, jy=0;
