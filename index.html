@@ -1081,7 +1081,7 @@ async function ensureAuth(){
   try{ if(!auth.currentUser) await auth.signInAnonymously(); me=auth.currentUser.uid; return true; }
   catch(e){ toast('Gagal masuk: '+e.code); return false; }
 }
-const myData=()=>({n:prof.name,el:prof.el,x:+player.position.x.toFixed(2),z:+player.position.z.toFixed(2),r:+player.rotation.y.toFixed(2),hp:Math.ceil(stats.hp),a:act,y:+player.position.y.toFixed(1)});
+const myData=()=>({n:SET.shareName?prof.name:'Pemain',el:prof.el,x:+player.position.x.toFixed(2),z:+player.position.z.toFixed(2),r:+player.rotation.y.toFixed(2),hp:Math.ceil(stats.hp),a:act,y:+player.position.y.toFixed(1)});
 async function createRoom(){
   if(!await ensureAuth()) return;
   const abc='ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -1156,7 +1156,7 @@ setInterval(()=>{
   if(!room) return;
   room.ref.child('players/'+me).update(myData());
   if(isHost&&state!=='idle'&&state!=='loading') room.ref.child('world').set({
-    run:runId,rg:boss&&boss.rage?1:0,ft:finTries,stage,s:state,max:bossMax,warn:boss?+boss.warn.toFixed(2):0,wx:warnZone.position.x,wz:warnZone.position.z,
+    fi:fin?fin.i:-1,fb:fin?+fin.bt.toFixed(2):0,fq:fin?fin.seq.join():'',run:runId,rg:boss&&boss.rage?1:0,ft:finTries,stage,s:state,max:bossMax,warn:boss?+boss.warn.toFixed(2):0,wx:warnZone.position.x,wz:warnZone.position.z,
     m:enemies.map(e=>[e.id,+e.mesh.position.x.toFixed(1),+e.mesh.position.z.toFixed(1),Math.ceil(e.boss&&state!=='finisher'&&state!=='victory'?Math.max(e.hp,Math.floor(bossMax*.25)):e.hp),+e.mesh.position.y.toFixed(1)])
   });
 },150);
@@ -2980,6 +2980,22 @@ cape.material.map=new THREE.CanvasTexture(cv); cape.material.color.setHex(0xffff
 const cp=cape.geometry.attributes.position; for(let i=0;i<cp.count;i++) cp.setX(i,cp.getX(i)*(1-cp.getY(i)/1.45*.55));
 player.add(wings); player.add(armR);           // urutan anak dipertahankan untuk avatar/Awakening
 })();
+
+// === FINISHER: tamu mengikuti urutan & progres host (late join, reconnect, FPS rendah) ===
+const pfSync=playFinisher;
+playFinisher=(cam,dt)=>{
+  const f=fin, w=netW;
+  if(f&&room&&!isHost&&w&&w.s==='finisher'&&(w.ft||0)===f.ft&&w.fq&&!['lose','boom'].includes(f.seq[f.i])){
+    const seq=w.fq.split(','); f.seq=seq;
+    const i=Math.min(w.fi,seq.length-1);
+    if(i>f.i||(i===f.i&&w.fb-f.bt>.6&&!f.q)){
+      for(let n=f.i+1;n<i;n++) seeded();        // jaga arah acak tetap sama dengan host
+      if(i>f.i){ f.i=i; f.tick=0; }
+      f.bt=w.fb; f.q=null; f.asked=true; qte.style.display='none';
+    }
+  }
+  return pfSync(cam,dt);
+};
 </script>
 </body>
 </html>
