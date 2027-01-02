@@ -2485,7 +2485,10 @@ function drawSet(){
   setUI.innerHTML='<h2 style="margin:0">Pengaturan</h2><div id="setGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;width:min(560px,94vw)"></div>';
   const add=(text,on,fn)=>{ const b=document.createElement('button'); b.className='sm'+(on?' on':''); b.textContent=text; b.onclick=fn; $('setGrid').appendChild(b); };
   add('Grafis: '+(gfxAuto?'Minimal':GFX[gfx].n),true,()=>{ if(gfxAuto) useGfx(false,0); else if(gfx<3) useGfx(false,gfx+1); else useGfx(true,0); drawSet(); });
-  ROWS.forEach(([name,k])=>add(name+': '+(SET[k]?'AKTIF':'MATI'),SET[k],()=>{ SET[k]=SET[k]?0:1; try{ localStorage.setItem('valdrisSet',JSON.stringify(SET)); }catch(e){} applySet(); drawSet(); }));
+  const head=t=>$('setGrid').insertAdjacentHTML('beforeend','<b style="grid-column:1/-1;color:#d9b36a">'+t+'</b>');
+  $('setGrid').insertAdjacentHTML('afterbegin','<b style="grid-column:1/-1;color:#d9b36a">Grafis</b>');
+  ROWS.forEach(([name,k])=>{ const t={sfx:'Audio',dmg:'Tampilan permainan',seeFx:'Multiplayer',shareFx:'Privasi'}[k]; if(t) head(t); add(name+': '+(SET[k]?'AKTIF':'MATI'),SET[k],()=>{ SET[k]=SET[k]?0:1; try{ localStorage.setItem('valdrisSet',JSON.stringify(SET)); }catch(e){} applySet(); drawSet(); }); });
+  head('Informasi: VALDRIS Shattered Realms. Akun diatur di panel lobby.');
   add('Tutup',false,()=>setUI.style.display='none');
 }
 gfxBtn.style.display=musicBtn.style.display='none';
@@ -2996,6 +2999,57 @@ playFinisher=(cam,dt)=>{
   }
   return pfSync(cam,dt);
 };
+
+// === TAHAP 2: Golem batu prosedural (acuan gambar) ===
+(()=>{
+const hash=(x,y,z)=>{ const v=Math.sin(x*127.1+y*311.7+z*74.7)*43758.5; return v-Math.floor(v); };
+function rocks(list,detail){                       // [x,y,z,rx,ry,rz] -> satu geometri batu
+  const pos=[], col=[];
+  list.forEach(([x,y,z,a,b,c],n)=>{
+    const p=new THREE.IcosahedronGeometry(1,detail).attributes.position.array;
+    for(let i=0;i<p.length;i+=9){ const shade=.7+.5*hash(i,n,1);
+      for(let j=i;j<i+9;j+=3){ const k=.82+.34*hash(p[j]+n,p[j+1],p[j+2]);
+        pos.push(x+p[j]*a*k,y+p[j+1]*b*k,z+p[j+2]*c*k); col.push(shade,shade,shade); } }
+  });
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3)); g.computeVertexNormals(); return g;
+}
+const both=f=>[-1,1].flatMap(f);
+const torso=bg.children[0], head=bg.children[1], arms=bossArms.map(a=>a.children[0]), legs=bossLegs.map(l=>l.children[0]);
+const glow=bg.children.filter(m=>m.isMesh&&m.material===hot), horns=glow.filter(m=>m.position.y>2.4);
+const keep=new Set([torso,head,...arms,...legs,...glow]);
+bg.traverse(m=>{ if(m.isMesh&&(m.material===bossMat||m.material===hot)&&!keep.has(m)) m.visible=false; });
+torso.scale.set(1,1,1); head.scale.set(1,1,1);
+torso.geometry=rocks([...both(s=>[[s*.3,.27,.14,.35,.3,.27],[s*.74,.56,0,.38,.31,.36],[s*.86,.74,-.04,.2,.18,.2],[s*.17,-.17,.17,.18,.13,.18]]),
+  [0,.22,-.08,.55,.46,.3],[0,-.36,.12,.25,.13,.2],[0,-.57,0,.42,.2,.28]],1);
+head.geometry=rocks([[0,0,0,.27,.24,.26],[0,.15,.08,.25,.08,.22],[0,-.16,.08,.2,.09,.2]],1);
+arms.forEach(m=>{ m.scale.set(1,1,1); m.geometry=rocks([[0,.26,0,.2,.3,.2],[0,-.2,0,.29,.3,.29],[0,-.66,.06,.36,.29,.36],...[-.18,0,.18].map(x=>[x,-.77,.33,.1,.13,.11])],1); });
+legs.forEach(m=>{ m.scale.set(1,1,1); m.geometry=rocks([[0,.2,0,.21,.24,.22],[0,-.1,.02,.24,.21,.25],[0,-.28,.09,.29,.11,.37]],1); });
+const cracks=(parent,list)=>parent.add(new THREE.Mesh(merge(list.map(([x,y,z,h,r])=>[new THREE.BoxGeometry(.025,h,.025),x,y,z,1,1,1,0,r])),hot));
+cracks(torso,[[-.27,.12,.42,.24,.7],[.3,.34,.42,.2,-.8],[0,-.24,.31,.16,.2],[-.75,.5,.36,.2,-.5],[.75,.5,.36,.18,.6]]);
+arms.forEach(m=>cracks(m,[[.05,-.2,.29,.26,.6],[-.04,-.62,.41,.16,-.7]]));
+legs.forEach(m=>cracks(m,[[0,-.08,.27,.18,.5]]));
+glow.forEach(m=>{ const y=m.position.y;
+  if(y>2.4){ m.geometry=new THREE.ConeGeometry(.11,.85,4); }
+  else if(y>1.9){ m.position.set(0,2.17,.28); m.scale.set(.95,.8,1); }
+  else { m.position.z=.45; m.scale.set(1.05,1.05,.6); } });
+const ring=new THREE.Mesh(new THREE.TorusGeometry(.22,.06,5,9),bossMat); ring.geometry=ring.geometry.toNonIndexed();
+ring.geometry.setAttribute('color',new THREE.Float32BufferAttribute(new Float32Array(ring.geometry.attributes.position.count*3).fill(.8),3)); ring.position.set(0,1.4,.46); bg.add(ring);
+bossMat.vertexColors=true; bossMat.needsUpdate=true;
+// ciri tiap boss: [tinggi tanduk, kemiringan, jarak, warna batu]
+const VAR=[[.8,1.15,.25,0x5a4a48],[1.25,.15,.15,0x45586a],[1,.9,.12,0x4c3c60],[1.15,.55,.25,0x4a504a]];
+const look=()=>{ const [h,r,x,c]=VAR[(stage-1)%4]; bossMat.color.setHex(c); horns.forEach((m,i)=>{ const d=i?1:-1; m.scale.set(1,h,1); m.rotation.z=-d*r; m.position.set(d*(x+.05),2.55+.18*h,0); }); };
+const at=applyTheme; applyTheme=()=>{ at(); look(); }; look();
+// pergeseran berat badan & napas (visual saja)
+const rr=renderer.render;
+renderer.render=(sc,cam)=>{ const w=bossLegs[0].rotation.x; torso.rotation.z=w*.09; head.rotation.z=-w*.05; torso.scale.y=1+Math.sin(performance.now()*.0022)*.015; rr(sc,cam); };
+// monster: Golem kecil bergaya sama; Bayangan diberi tanduk kristal
+const swap=(k,g)=>{ HORDE[k].m.geometry.dispose(); HORDE[k].m.geometry=g; };
+swap('gBody',rocks([[0,1.22,0,.46,.36,.3],[0,.78,0,.27,.22,.22],[0,1.75,.06,.24,.22,.23],...both(s=>[[s*.5,1.46,0,.28,.23,.27]])],0));
+swap('gArm',rocks([[0,-.22,0,.15,.25,.15],[0,-.64,.05,.25,.23,.25]],0));
+swap('gLeg',rocks([[0,-.18,0,.17,.24,.18],[0,-.47,.08,.2,.1,.28]],0));
+swap('sBody',merge([[HORDE.sBody.m.geometry,0,0,0],...both(s=>[[new THREE.ConeGeometry(.07,.55,4),s*.38,1.62,-.06,1,1,1,0,-s*.7]])]));
+})();
 </script>
 </body>
 </html>
