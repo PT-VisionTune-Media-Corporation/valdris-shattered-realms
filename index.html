@@ -91,6 +91,7 @@ const scene=new THREE.Scene();
 scene.fog=new THREE.Fog(0x3a1e30,18,75);
 const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.1,500);
 const renderer=new THREE.WebGLRenderer({antialias:true});
+const rawRender=renderer.render.bind(renderer);
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
@@ -1055,7 +1056,7 @@ $('gLogin').onclick=async()=>{
   await ready;
   if(!auth) return toast('Isi firebaseConfig dulu, atau main sebagai Guest');
   try{
-    await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    await auth.signInWithRedirect(new firebase.auth.GoogleAuthProvider());
     me=auth.currentUser.uid; prof.name=auth.currentUser.displayName||prof.name;
     if(db){ try{ const s=await db.ref('users/'+me).once('value'); if(s.val()) Object.assign(prof,s.val()); cloud=true; }catch(e){ toast('Data cloud gagal dimuat, cek Rules database'); } }
     saveProf(); showLobby();
@@ -2484,7 +2485,7 @@ const ROWS=[['Efek suara','sfx'],['Musik','music'],['Angka damage','dmg'],['Geta
 function drawSet(){
   setUI.innerHTML='<h2 style="margin:0">Pengaturan</h2><div id="setGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;width:min(560px,94vw)"></div>';
   const add=(text,on,fn)=>{ const b=document.createElement('button'); b.className='sm'+(on?' on':''); b.textContent=text; b.onclick=fn; $('setGrid').appendChild(b); };
-  add('Grafis: '+(gfxAuto?'Minimal':GFX[gfx].n),true,()=>{ if(gfxAuto) useGfx(false,0); else if(gfx<3) useGfx(false,gfx+1); else useGfx(true,0); drawSet(); });
+  add('Grafis: '+qName(),true,()=>{ setQ(Q==='auto'?0:Q<4?Q+1:'auto'); drawSet(); });
   const head=t=>$('setGrid').insertAdjacentHTML('beforeend','<b style="grid-column:1/-1;color:#d9b36a">'+t+'</b>');
   $('setGrid').insertAdjacentHTML('afterbegin','<b style="grid-column:1/-1;color:#d9b36a">Grafis</b>');
   ROWS.forEach(([name,k])=>{ const t={sfx:'Audio',dmg:'Tampilan permainan',seeFx:'Multiplayer',shareFx:'Privasi'}[k]; if(t) head(t); add(name+': '+(SET[k]?'AKTIF':'MATI'),SET[k],()=>{ SET[k]=SET[k]?0:1; try{ localStorage.setItem('valdrisSet',JSON.stringify(SET)); }catch(e){} applySet(); drawSet(); }); });
@@ -2876,13 +2877,14 @@ async function authFail(e){
 const session=ready.then(async()=>{
   if(!auth) return null;
   await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>toast('Browser tidak bisa menyimpan sesi'));
-  auth.getRedirectResult().catch(authFail);
+  auth.getRedirectResult().then(r=>{ const f=sessionStorage.getItem('vdRedir'); sessionStorage.removeItem('vdRedir');
+    if(f&&!r.user) toast('Redirect kembali tanpa hasil. Periksa authDomain'); }).catch(authFail);
   return new Promise(ok=>{ const off=auth.onAuthStateChanged(u=>{ off(); ok(u); }); });
 });
 enterGame=()=>{ let u=null; loading('Memuat Valdris',[['Memeriksa sesi',()=>limit(session,8000).then(x=>u=x).catch(()=>{})],compile]).then(()=>u?enterUser(u):loginUI.style.display='flex'); };
 $('gLogin').onclick=async()=>{
   await session; if(!auth) return toast('Firebase belum siap');
-  try{ if(useRedirect()) return await auth.signInWithRedirect(gp()); loadedUid=null; await enterUser((await auth.signInWithPopup(gp())).user); }catch(e){ authFail(e); }
+  try{ sessionStorage.setItem('vdRedir','1'); await auth.signInWithRedirect(gp()); }catch(e){ authFail(e); }
 };
 smallBtn('Hubungkan Google',async()=>{
   await session; if(!auth) return toast('Firebase belum siap');
@@ -2892,8 +2894,7 @@ smallBtn('Hubungkan Google',async()=>{
   try{
     // login anonim dulu bila belum ada; minta tekan lagi agar popup tidak diblokir
     if(!cur){ const u=(await auth.signInAnonymously()).user; loadedUid=me=u.uid; cloud=!!db; saveProf(); return toast('Akun Guest siap. Tekan Hubungkan Google sekali lagi'); }
-    if(useRedirect()) return await cur.linkWithRedirect(gp());
-    await cur.linkWithPopup(gp()); saveProf(); toast('Google terhubung, progres aman');
+    sessionStorage.setItem('vdRedir','1'); await cur.linkWithRedirect(gp());
   }catch(e){ authFail(e); }
 },$('upA').parentNode,$('lbInfo'));
 smallBtn('Hapus Akun',()=>{
@@ -3050,6 +3051,57 @@ swap('gArm',rocks([[0,-.22,0,.15,.25,.15],[0,-.64,.05,.25,.23,.25]],0));
 swap('gLeg',rocks([[0,-.18,0,.17,.24,.18],[0,-.47,.08,.2,.1,.28]],0));
 swap('sBody',merge([[HORDE.sBody.m.geometry,0,0,0],...both(s=>[[new THREE.ConeGeometry(.07,.55,4),s*.38,1.62,-.06,1,1,1,0,-s*.7]])]));
 })();
+
+// === TAHAP 3: kualitas Auto/Minimal..Ultra, arena, cahaya, glow, bloom ===
+const QN=['Minimal','Rendah','Sedang','Tinggi','Ultra'];
+let Q='auto', lvl=2, composer=null, bloomRP=null, bloomBusy=false, bloomDead=false;
+const qName=()=>Q==='auto'?'Auto ('+QN[lvl]+')':QN[Q];
+function applyQ(l){ lvl=l; gfxAuto=false; setGfx(Math.max(0,l-1));
+  if(!l){ renderer.setPixelRatio(Math.min(devicePixelRatio,1)*.6); renderer.setSize(innerWidth,innerHeight); }
+  GFX[0].fx=l?.35:.15; pebbles.count=[0,60,120,200,260][l]; embers.visible=dust.visible=skillLight.visible=l>0; clutter.forEach(o=>o.visible=l>0); if(l>=3) loadBloom(); }
+function setQ(v){ Q=v; try{ localStorage.setItem('valdrisQ',v); }catch(e){} applyQ(v==='auto'?2:v); }
+// lantai batu retak (CanvasTexture)
+{ const c=document.createElement('canvas'); c.width=c.height=512; const x=c.getContext('2d'); x.fillStyle='#17141a'; x.fillRect(0,0,512,512);
+  for(let r=0;r<4;r++) for(let k=-1;k<4;k++){ const px=k*128+(r%2)*64, py=r*128, v=62+Math.random()*30|0; x.fillStyle=`rgb(${v},${v-4},${v+4})`; x.fillRect(px+3,py+3,122,122);
+    for(let n=0;n<90;n++){ x.fillStyle=n%2?'#0003':'#fff1'; x.fillRect(px+Math.random()*122,py+Math.random()*122,3,3); }
+    if(Math.random()<.6){ let a=px+Math.random()*120,b=py+4; x.strokeStyle='#0009'; x.beginPath(); x.moveTo(a,b); for(let n=0;n<6;n++){ a+=Math.random()*30-15; b+=18; x.lineTo(a,b); } x.stroke(); } }
+  const t=new THREE.CanvasTexture(c), old=groundMesh.material.map; t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.copy(old.repeat); groundMesh.material.map=t; groundMesh.material.needsUpdate=true; }
+// kerikil & reruntuhan (instancing, tanpa collision)
+const inst=(geo,n,place)=>{ const m=new THREE.InstancedMesh(geo,new THREE.MeshStandardMaterial({color:0x544c58,roughness:1,flatShading:true}),n), o=new THREE.Object3D();
+  for(let i=0;i<n;i++){ place(o,i); o.updateMatrix(); m.setMatrixAt(i,o.matrix); } m.frustumCulled=false; scene.add(m); return m; };
+const pebbles=inst(new THREE.DodecahedronGeometry(1,0),260,o=>{ const a=Math.random()*6.283,r=4+Math.random()*28, k=.05+Math.random()*.14; o.position.set(Math.cos(a)*r,k*.3,Math.sin(a)*r); o.scale.set(k,k*.6,k); o.rotation.y=a*3; });
+inst(new THREE.CylinderGeometry(.6,.9,1,6),18,(o,i)=>{ const a=-.35+i/17*3.84, h=1+(i*7%5)*.7; o.position.set(Math.cos(a)*34,h/2,Math.sin(a)*34); o.scale.set(1,h,1); o.rotation.set((i%3-1)*.06,a,0); });
+inst(new THREE.BoxGeometry(1,1,1),3,(o,i)=>{ o.position.set([-9,9,0][i],i<2?6:12.6,-44); o.scale.set(i<2?2.6:21,i<2?12:1.8,2.4); });
+// rim light, tone mapping, glow additive (juga fallback bloom)
+const rim=new THREE.DirectionalLight(theme().hot,.45); rim.position.set(-6,8,-12); scene.add(rim);
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.2; scene.traverse(o=>{ if(o.material) o.material.needsUpdate=true; });
+const gc=document.createElement('canvas'); gc.width=gc.height=64; { const x=gc.getContext('2d'), g=x.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,'#fff'); g.addColorStop(1,'#0000'); x.fillStyle=g; x.fillRect(0,0,64,64); }
+const glowMat=new THREE.SpriteMaterial({map:new THREE.CanvasTexture(gc),color:theme().hot,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false,opacity:.55});
+const core=new THREE.Sprite(glowMat); core.position.set(0,1.4,.6); core.scale.set(.9,.9,1); bg.add(core);
+const at3=applyTheme; applyTheme=()=>{ at3(); rim.color.setHex(theme().hot); glowMat.color.setHex(theme().hot); };
+function loadBloom(){
+  if(composer||bloomDead||loadBloom.on) return; loadBloom.on=true;
+  const B='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
+  ['shaders/CopyShader','shaders/LuminosityHighPassShader','postprocessing/EffectComposer','postprocessing/RenderPass','postprocessing/ShaderPass','postprocessing/UnrealBloomPass']
+  .reduce((p,n)=>p.then(()=>new Promise((ok,no)=>{ const e=document.createElement('script'); e.src=B+n+'.js'; e.onload=ok; e.onerror=no; document.head.appendChild(e); })),Promise.resolve())
+  .then(()=>{ composer=new THREE.EffectComposer(renderer); bloomRP=new THREE.RenderPass(scene,camera); composer.addPass(bloomRP);
+    composer.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.55,.4,.85)); }).catch(()=>{ bloomDead=true; });
+}
+let qf=0, qt=performance.now(), ema=45, bad=0, good=0, cool=0, size='';
+const r3=renderer.render;
+renderer.render=(sc,cam)=>{
+  if(sc!==scene) return bloomBusy?rawRender(sc,cam):r3(sc,cam);   // quad bloom lewati wrapper game
+  if(bloomBusy) return r3(sc,cam);
+  qf++; const now=performance.now();
+  if(now-qt>=1000){ const fps=qf*1000/(now-qt); qf=0; qt=now; ema+=(Math.min(fps,60)-ema)*.35;
+    bad=ema<28?bad+1:0; good=ema>52?good+1:0;
+    if(Q==='auto'&&!document.hidden&&!fin&&!awOn&&now>cool){ const n=bad>=3&&lvl>0?lvl-1:good>=12&&lvl<3?lvl+1:lvl; if(n!==lvl){ applyQ(n); bad=good=0; cool=now+10000; } } }
+  if(!composer||lvl<3||bloomDead) return r3(sc,cam);
+  const k=innerWidth+'x'+innerHeight+'x'+renderer.getPixelRatio(); if(k!==size){ size=k; composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(innerWidth,innerHeight); }
+  bloomBusy=true; bloomRP.camera=cam; try{ composer.render(); }catch(e){ bloomDead=true; renderer.setRenderTarget(null); r3(sc,cam); } bloomBusy=false;
+};
+{ let v=null,old=null; try{ v=localStorage.getItem('valdrisQ'); old=localStorage.getItem('valdrisGfx'); }catch(e){}
+  setQ(v===null?(old!==null&&+old>=0?Math.min(4,+old+1):'auto'):v==='auto'?'auto':+v); }
 </script>
 </body>
 </html>
