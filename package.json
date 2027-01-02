@@ -1,8 +1,15 @@
 {
-  "appId": "com.ptvisiontunemedcorp.valdris",
-  "appName": "Valdris: Shattered Realms",
-  "webDir": "www",
-  "server": {
-    "androidScheme": "https"
+  "name": "valdris-shattered-realms",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "echo 'Siap'"
+  },
+  "dependencies": {
+    "@capacitor-firebase/authentication": "^6.0.0",
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.0.0"
   }
 }
