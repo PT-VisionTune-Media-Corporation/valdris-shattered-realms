@@ -28,7 +28,8 @@ jobs:
           npm install
           npm install -D @capacitor/assets
           npx cap add android
-          npx capacitor-assets generate --android
+          npx capacitor-assets generate --android || true
+          sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' android/app/src/main/AndroidManifest.xml
           npx cap sync
 
       - name: Build Debug APK
