@@ -1,7 +1,9 @@
 name: Build APK Capacitor
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - capasitor.apk
 
 jobs:
   build:
