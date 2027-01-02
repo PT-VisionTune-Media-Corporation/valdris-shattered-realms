@@ -1,0 +1,8 @@
+{
+  "appId": "com.valdris.shatteredrealms",
+  "appName": "Valdris: Shattered Realms",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
