@@ -1056,7 +1056,7 @@ $('gLogin').onclick=async()=>{
   await ready;
   if(!auth) return toast('Isi firebaseConfig dulu, atau main sebagai Guest');
   try{
-    await auth.signInWithRedirect(new firebase.auth.GoogleAuthProvider());
+    await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
     me=auth.currentUser.uid; prof.name=auth.currentUser.displayName||prof.name;
     if(db){ try{ const s=await db.ref('users/'+me).once('value'); if(s.val()) Object.assign(prof,s.val()); cloud=true; }catch(e){ toast('Data cloud gagal dimuat, cek Rules database'); } }
     saveProf(); showLobby();
@@ -2858,7 +2858,6 @@ loop();
 // === AKUN: persistence LOCAL, auto-login, hubungkan Google, hapus akun ===
 {const hAw=hitAt; hitAt=(p,r,d,...a)=>hAw(p,r,awOn?d*1.6:d,...a);}
 const gp=()=>new firebase.auth.GoogleAuthProvider();
-const useRedirect=()=>firebaseConfig.authDomain===location.host; // redirect hanya andal bila same-origin
 const blank=()=>({name:'Tamu'+(100+Math.random()*900|0),coins:0,xp:0,atk:0,hp:0,el:'petir',stage:1});
 let loadedUid=null;
 async function enterUser(u){
@@ -2877,14 +2876,12 @@ async function authFail(e){
 const session=ready.then(async()=>{
   if(!auth) return null;
   await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>toast('Browser tidak bisa menyimpan sesi'));
-  auth.getRedirectResult().then(r=>{ const f=sessionStorage.getItem('vdRedir'); sessionStorage.removeItem('vdRedir');
-    if(f&&!r.user) toast('Redirect kembali tanpa hasil. Periksa authDomain'); }).catch(authFail);
   return new Promise(ok=>{ const off=auth.onAuthStateChanged(u=>{ off(); ok(u); }); });
 });
 enterGame=()=>{ let u=null; loading('Memuat Valdris',[['Memeriksa sesi',()=>limit(session,8000).then(x=>u=x).catch(()=>{})],compile]).then(()=>u?enterUser(u):loginUI.style.display='flex'); };
 $('gLogin').onclick=async()=>{
   await session; if(!auth) return toast('Firebase belum siap');
-  try{ sessionStorage.setItem('vdRedir','1'); await auth.signInWithRedirect(gp()); }catch(e){ authFail(e); }
+  try{ loadedUid=null; await enterUser((await auth.signInWithPopup(gp())).user); }catch(e){ authFail(e); }
 };
 smallBtn('Hubungkan Google',async()=>{
   await session; if(!auth) return toast('Firebase belum siap');
@@ -2894,7 +2891,7 @@ smallBtn('Hubungkan Google',async()=>{
   try{
     // login anonim dulu bila belum ada; minta tekan lagi agar popup tidak diblokir
     if(!cur){ const u=(await auth.signInAnonymously()).user; loadedUid=me=u.uid; cloud=!!db; saveProf(); return toast('Akun Guest siap. Tekan Hubungkan Google sekali lagi'); }
-    sessionStorage.setItem('vdRedir','1'); await cur.linkWithRedirect(gp());
+    await cur.linkWithPopup(gp()); saveProf(); toast('Google terhubung, progres aman');
   }catch(e){ authFail(e); }
 },$('upA').parentNode,$('lbInfo'));
 smallBtn('Hapus Akun',()=>{
